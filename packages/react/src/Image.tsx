@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useLayoutEffect, useRef, type CSSProperties, type ImgHTMLAttributes, type Ref, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, type CSSProperties, type ImgHTMLAttributes, type Ref, type SyntheticEvent } from 'react'
 import { preload } from 'react-dom'
 import {
   candidateSet,
@@ -112,6 +112,12 @@ export interface ImageProps
   noScript?: boolean
   /** Every state change. `loaded` once per source, also for an image that loaded before hydration. */
   onStateChange?: (state: LoadState, img: HTMLImageElement) => void
+  /**
+   * A new source keeps the displayed image until its own has loaded and
+   * decoded, then crossfades to it, with no placeholder in between. A failed
+   * one shows the error state. Native and `priority` images always do.
+   */
+  keepImage?: boolean
   /** Keeps the box element, and its styles and class. */
   wrapperClassName?: string
   wrapperStyle?: CSSProperties
@@ -166,8 +172,8 @@ function setRef(ref: Ref<HTMLImageElement> | undefined, node: HTMLImageElement |
  * placeholder, through the lazy-ease controller of `@lazy-ease/core`.
  */
 export function Image(props: ImageProps) {
-  // A new src is a new logical source: it starts over with its placeholder.
-  return <ImageBox key={props.src} {...props} />
+  // A new src is a new logical source: it starts over with its placeholder, unless it keeps the image.
+  return <ImageBox key={props.keepImage ? '' : props.src} {...props} />
 }
 
 function ImageBox({
@@ -196,6 +202,7 @@ function ImageBox({
   sources = [],
   noScript = false,
   onStateChange,
+  keepImage,
   wrapperClassName,
   wrapperStyle,
   className,
@@ -292,7 +299,7 @@ function ImageBox({
   // A measured image's src is its key, and its candidates upgrade in place. Like the
   // controller's, it is the URLs alone: a new `sizes` or `media` keeps the source, and
   // so does a new `version` of a direct source, whose URL it doesn't change.
-  const identity = JSON.stringify([measured && version, real?.src, real?.srcSet, pictureSources.map((s) => s.srcSet)])
+  const identity = JSON.stringify([measured && [src, version], real?.src, real?.srcSet, pictureSources.map((s) => s.srcSet)])
   const latest = useRef({
     onLoad,
     onStateChange,
@@ -309,25 +316,35 @@ function ImageBox({
     shown: '',
     // The placeholder styles React rendered for that source.
     paint: {} as CSSProperties,
+    // The focal styles React rendered, and the source the img has: the one displayed, or the one
+    // whose install ended a hold.
+    focused,
+    installed: '',
     hidden: false,
   })
   const kept = latest.current
   const revealer = reveal ?? config.reveal
   // The controller owns the placeholder from display on and removes it after the fade:
   // a rerender renders the same styles again, so React neither writes it back nor
-  // removes it early. A native image keeps its displayed image under a new source.
-  if (kept.shown && (native || kept.shown === identity)) paint = kept.paint
+  // removes it early. A native image keeps its displayed image under a new source, as does `keepImage`.
+  // `placeholderStyle` is this source's own, for the layout effect.
+  const placeholderStyle = paint
+  if (kept.shown && (native || keepImage || kept.shown === identity)) paint = kept.paint
+  // So does it keep the focal styles of that image, which the controller paints from, until the new source installs.
+  const held = !native && keepImage && kept.shown && kept.shown !== identity && kept.installed !== identity
+  const focal = held ? kept.focused : focused
+  const [, rerender] = useReducer((n: number) => n + 1, 0)
   // The controller calls the hooks of the committed render, and a render renders the
   // placeholder it committed: a render React discards or holds back changes neither.
   useLayoutEffect(() => {
-    Object.assign(kept, { onLoad, onStateChange, loader, decoder, reveal: revealer, paint })
+    Object.assign(kept, { onLoad, onStateChange, loader, decoder, reveal: revealer, paint, focused: focal })
   })
   // Boxed, the img fills the box (one grid cell with a fallback); bare, it is the slot and carries the placeholder.
   const imgStyle: CSSProperties = {
     display: 'block',
     ...(boxed ? { gridArea: fallback ? '1/1' : undefined, width: '100%', height: cover ? '100%' : 'auto' } : { ...slot, height: 'auto' }),
     objectFit: cover ? 'cover' : undefined,
-    ...focused?.img,
+    ...focal?.img,
     ...(boxed ? null : paint),
     ...style,
   }
@@ -359,7 +376,7 @@ function ImageBox({
     return setRef(ref, node)
   }, [ref])
 
-  let options: AttachOptions = { loading: strategy === 'eager' ? 'eager' : undefined, rootMargin: rootMargin ?? config.rootMargin, dwellTime: config.dwellTime, fadeDuration: fadeMs, reveal: revealer && ((edge) => kept.reveal?.(edge) ?? [{ opacity: 0, easing: 'ease-out' }, { opacity: 1 }]) }
+  let options: AttachOptions = { loading: strategy === 'eager' ? 'eager' : undefined, keepImage, rootMargin: rootMargin ?? config.rootMargin, dwellTime: config.dwellTime, fadeDuration: fadeMs, reveal: revealer && ((edge) => kept.reveal?.(edge) ?? [{ opacity: 0, easing: 'ease-out' }, { opacity: 1 }]) }
   if (native) options = { ...options, loading: 'native', priority }
   else if (measured)
     options = { ...options, src, quality: q, width, height, aspectRatio, fill, crop, srcWidth, srcHeight, focalPoint: focus, version, token }
@@ -388,10 +405,14 @@ function ImageBox({
     const img = self.current!
     const state = latest.current
     // Destroying a displayed source removed the placeholder that React wrote for this new one.
-    // A native image keeps its displayed image under a new source, with nothing painted under it.
-    if (native ? !state.shown : state.shown !== identity) {
+    // A native image keeps its displayed image under a new source, with nothing painted under it,
+    // and so does `keepImage` while the img still displays an image: the controller paints it.
+    // The inert pixel is none: a new img has it, complete at once where it is cached (Chromium).
+    // Once a held source installed, the img no longer has the shown one: that one starts over too.
+    // The sum compares both with `identity`: an identity is one JSON array, so no other identity or '' adds up to two of it.
+    if (native || (keepImage && img.complete && img.naturalWidth && img.currentSrc !== INERT) ? !state.shown : state.shown + state.installed !== identity + identity) {
       // The author's own styles win over the placeholder, as in the markup.
-      Object.assign(img.closest<HTMLElement>('[data-le]')!.style, paint, boxed ? wrapperStyle : style)
+      Object.assign(img.closest<HTMLElement>('[data-le]')!.style, placeholderStyle, boxed ? wrapperStyle : style)
       // A deferred source left before it was displayed starts over, with its placeholder
       // and onLoad, when it comes back.
       if (!native) state.shown = ''
@@ -409,14 +430,19 @@ function ImageBox({
       loader: { widths, ratios, qualities, formats, url: (params) => state.loader.url(params) },
       root: config.root,
       onStateChange(next) {
+        if (next == 'loading' && held) {
+          state.installed = identity
+          rerender()
+        }
         // Compares the last state and its source with this one's, and keeps this one.
         if (state.state === (state.state = next + identity)) return
         state.onStateChange?.(next, img)
       },
       onDisplay(_, event) {
         // A native image calls onLoad from its React handler. An adopted one counts as shown
-        // only at its first display: a new source's own load is still on its way.
-        if (state.shown === identity || native) {
+        // only at its first display: a new source's own load is still on its way. A shown source
+        // installed over a held one that loaded but never displayed is displayed again.
+        if (state.shown + state.installed == identity + identity || native) {
           if (!event && !state.shown) state.shown = identity
           return
         }
@@ -424,7 +450,7 @@ function ImageBox({
         // re-attach (one mid-decode) is still its first load; otherwise no onLoad follows.
         const loaded = state.event && (event ? state.event.nativeEvent === event : state.eventSrc === img.currentSrc)
         if (event && !loaded) return
-        state.shown = identity
+        state.installed = state.shown = identity
         if (!loaded) return
         const synthetic = state.event as unknown as { currentTarget: EventTarget | null }
         // React has reset currentTarget since the event was dispatched.
@@ -541,7 +567,7 @@ function ImageBox({
       data-le=""
       data-le-auto="off"
       className={wrapperClassName}
-      style={{ display: fallback ? 'grid' : 'block', gridTemplateRows: fallback ? '100%' : undefined, position: 'relative', ...slot, ...focused?.box, ...paint, ...wrapperStyle }}
+      style={{ display: fallback ? 'grid' : 'block', gridTemplateRows: fallback ? '100%' : undefined, position: 'relative', ...slot, ...focal?.box, ...paint, ...wrapperStyle }}
     >
       {content}
     </span>

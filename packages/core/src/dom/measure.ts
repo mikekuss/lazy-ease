@@ -20,6 +20,19 @@ const assign = (element: HTMLElement, styles: StyleRecord) => {
   return () => Object.assign(style, before)
 }
 
+const FOCUS = Symbol.for('lazy-ease.focus')
+/**
+ * Puts back what the focal styles on `img` and its box replaced, then sets
+ * those `focus` sets and returns the undo of. On the element, like its
+ * target: they stay with a displayed image past destroy, and the source that
+ * replaces it, kept or not, removes them.
+ */
+const refocus = (img: HTMLImageElement, focus?: () => () => void) => {
+  ;(img as unknown as Focused)[FOCUS]?.()
+  ;(img as unknown as Focused)[FOCUS] = focus?.()
+}
+type Focused = Record<symbol, (() => void) | undefined>
+
 const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, cancel, cleanups, install) => {
   const loader = normalizeLoader(o.loader!)
   const quality = snapQuality(o.quality!, loader.qualities)
@@ -33,7 +46,6 @@ const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, c
   let current: { slot: number; ratio?: number } | undefined
   let format: ImageFormat | 'auto'
   let timer: Timer | undefined
-  let unfocus = () => {}
 
   const resize = (width: number, height: number) => {
     // Hidden or collapsed slots stay as they are until they get a size.
@@ -63,13 +75,20 @@ const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, c
     })
     // The loader can update() or destroy().
     if (!live()) return
-    if (focus) {
-      // A re-measure replaces the previous crop’s styles.
-      unfocus()
-      const styles = focusStyles({ focus, crop: ratio, srcWidth, srcHeight })
-      const undo = [assign(img, styles.img), box && assign(box, styles.box)]
-      unfocus = () => undo.forEach((callback) => callback?.())
-    }
+    // Replaces the focal styles the img has: a previous crop's, or those of an image adopted or kept.
+    refocus(
+      img,
+      focus &&
+        (() => {
+          const styles = focusStyles({ focus, crop: ratio, srcWidth, srcHeight })
+          const undo = assign(img, styles.img)
+          const unbox = box && assign(box, styles.box)
+          return () => {
+            undo()
+            unbox?.()
+          }
+        }),
+    )
     install(set.srcset, `${slot}px`, set.srcset ? undefined : set.src)
   }
 
@@ -111,7 +130,6 @@ const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, c
     } catch (error) {
       fallback(error)
     }
-  return () => unfocus()
 }
 
 /**
@@ -121,5 +139,5 @@ const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, c
  * `@lazy-ease/core/prepared` is the same controller without measured mode.
  */
 export function createLazyEase(config: LazyEaseConfig = {}): LazyEase {
-  return createController(config, measure, 'src needs a loader')
+  return createController(config, measure, 'src needs a loader', refocus)
 }

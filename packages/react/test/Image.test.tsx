@@ -11,7 +11,7 @@ import * as core from '../../core/test/dom-mocks.js'
 import { enhance } from '../../vanilla/src/index.js'
 import { LazyEaseProvider, type LazyEaseProviderProps } from '../src/context.js'
 import { Image, type ImageProps } from '../src/Image.js'
-import { MockIntersectionObserver, MockResizeObserver, advance, complete, decoding, fail, intersect, load, media, resize } from './dom.js'
+import { MockIntersectionObserver, MockResizeObserver, advance, chromium, complete, decoding, fail, intersect, load, media, resize } from './dom.js'
 
 const INERT = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
 const CLAIM = Symbol.for('lazy-ease.attachment')
@@ -851,6 +851,191 @@ describe('lifecycle', () => {
     unmount()
     expect(observed(box)).toBe(false)
     expect(claimed(element)).toBe(false)
+  })
+})
+
+describe('keepImage', () => {
+  /** A displayed `/a.jpg` image whose src then changes to `/b.jpg`. */
+  async function swapped(props: Partial<ImageProps>) {
+    const onLoad = vi.fn()
+    const states: LoadState[] = []
+    const view = mount({ keepImage: true, placeholder: '#123456', onLoad, onStateChange: (state) => states.push(state), ...props })
+    intersect(view.owner())
+    resize(view.owner(), 320, 240)
+    load(view.img())
+    await advance(400)
+    const before = view.img()
+    const old = before.currentSrc
+    view.rerender({ src: '/b.jpg', placeholder: '#654321' })
+    return { ...view, onLoad, states, before, old }
+  }
+
+  for (const [kind, props] of [
+    ['measured', { width: 320, height: 240 }],
+    ['prepared', { width: 320, height: 240, sizes: '320px' }],
+  ] as const)
+    it(`keeps a ${kind} image on display under a new src, without the new placeholder, and calls onLoad once for it`, async () => {
+      const { img, owner, onLoad, states, before, old } = await swapped(props)
+      expect(img()).toBe(before)
+      expect(owner().style.backgroundColor).toBe('')
+      expect(owner().style.backgroundImage).toBe(`url("${old}")`)
+      // Until the new source activates, the img still shows the old one.
+      expect(img().currentSrc).toBe(old)
+      intersect(owner())
+      resize(owner(), 320, 240)
+      expect(JSON.stringify([img().getAttribute('src'), img().getAttribute('srcset')])).toContain('/_img/b.jpg?')
+      expect(img().style.opacity).toBe('0')
+      expect(owner().style.backgroundColor).toBe('')
+      expect(onLoad).toHaveBeenCalledTimes(1)
+      load(img())
+      await advance(0)
+      expect(onLoad).toHaveBeenCalledTimes(2)
+      await advance(400)
+      expect(owner().style.backgroundImage).toBe('')
+      expect(states).toEqual(['idle', 'loading', 'loaded', 'idle', 'loading', 'loaded'])
+    })
+
+  it('shows the error state when the new source fails, without the old image', async () => {
+    const { img, owner, onLoad } = await swapped({ width: 320, height: 240 })
+    intersect(owner())
+    resize(owner(), 320, 240)
+    fail(img())
+    expect(owner().dataset.state).toBe('error')
+    expect(owner().style.backgroundImage).toBe('')
+    expect(onLoad).toHaveBeenCalledTimes(1)
+  })
+
+  for (const [kind, settle] of [
+    // The browser drops `complete` once the new src is set.
+    ['still loading', (img: HTMLImageElement) => Object.assign(img, { complete: false })],
+    ['failed', fail],
+  ] as const)
+    it(`starts the old src over with its placeholder and onLoad when it comes back while the new one is ${kind}`, async () => {
+      const { img, owner, onLoad, states, rerender } = await swapped({ width: 320, height: 240 })
+      intersect(owner())
+      resize(owner(), 320, 240)
+      settle(img())
+      rerender({ src: '/a.jpg', placeholder: '#123456' })
+      expect(img().getAttribute('src')).toBe(INERT)
+      expect(owner().style.backgroundColor).toBe('rgb(18, 52, 86)')
+      expect(owner().style.backgroundImage).toBe('')
+      intersect(owner())
+      resize(owner(), 320, 240)
+      expect(JSON.stringify([img().getAttribute('src'), img().getAttribute('srcset')])).toContain('/_img/a.jpg?')
+      expect(img().style.opacity).toBe('0')
+      load(img())
+      await advance(0)
+      expect(onLoad).toHaveBeenCalledTimes(2)
+      expect(img().style.opacity).toBe('1')
+      await advance(400)
+      expect(owner().style.backgroundColor).toBe('')
+      expect(states.slice(-3)).toEqual(['idle', 'loading', 'loaded'])
+    })
+
+  it('paints the new placeholder when the image before it failed', async () => {
+    const { img, owner, rerender } = mount({ width: 320, height: 240, keepImage: true, placeholder: '#123456' })
+    intersect(owner())
+    resize(owner(), 320, 240)
+    fail(img())
+    rerender({ src: '/b.jpg', placeholder: '#654321' })
+    expect(img().getAttribute('src')).toBe(INERT)
+    expect(owner().style.backgroundColor).toBe('rgb(101, 67, 33)')
+  })
+
+  const b = { src: '/b.jpg', placeholder: '#654321' }
+  for (const [kind, props, next] of [
+    ['new picture sources', {}, { ...b, sources: [{ media: '(min-width: 800px)', src: '/b.jpg', sizes: '50vw', srcWidth: 2400, srcHeight: 1600 }] }],
+    ['a switch from native to deferred loading', { loading: 'native' }, { ...b, loading: 'lazy' }],
+  ] as const)
+    it(`paints the new placeholder when a new src with ${kind} gets a new img with the cached inert pixel`, async () => {
+      chromium.cached = INERT
+      const onLoad = vi.fn()
+      const { img, owner, rerender } = mount({ aspectRatio: 1.5, sizes: '100vw', srcWidth: 2400, srcHeight: 1600, keepImage: true, placeholder: '#123456', onLoad, ...props })
+      intersect(owner())
+      load(img())
+      await advance(400)
+      expect(onLoad).toHaveBeenCalledTimes(1)
+      const before = img()
+      rerender(next)
+      expect(img()).not.toBe(before)
+      // As in Chromium, the new img displays the inert pixel at once.
+      expect([img().complete, img().naturalWidth]).toEqual([true, 1])
+      expect(owner().style.backgroundColor).toBe('rgb(101, 67, 33)')
+      intersect(owner())
+      load(img())
+      await advance(0)
+      expect(onLoad).toHaveBeenCalledTimes(2)
+    })
+
+  it('calls onLoad again for the old src when it comes back while the new one is still decoding', async () => {
+    const { img, owner, onLoad, states, rerender } = await swapped({ width: 320, height: 240 })
+    intersect(owner())
+    resize(owner(), 320, 240)
+    decoding.behavior = 'hang'
+    load(img())
+    await advance(0)
+    expect(onLoad).toHaveBeenCalledTimes(1)
+    decoding.behavior = 'resolve'
+    rerender({ src: '/a.jpg', placeholder: '#123456' })
+    intersect(owner())
+    resize(owner(), 320, 240)
+    expect(JSON.stringify([img().getAttribute('src'), img().getAttribute('srcset')])).toContain('/_img/a.jpg?')
+    load(img())
+    await advance(0)
+    expect(onLoad).toHaveBeenCalledTimes(2)
+    expect(states.slice(-3)).toEqual(['idle', 'loading', 'loaded'])
+  })
+
+  describe('with a focal point', () => {
+    const fern = { src: '/fern.jpg', fill: true, srcWidth: 2400, srcHeight: 1600, focalPoint: { x: 70, y: 40 }, keepImage: true }
+    async function displayed(props: Partial<ImageProps>) {
+      const view = mount({ ...fern, ...props })
+      intersect(view.owner())
+      resize(view.owner(), 300, 300)
+      load(view.img())
+      await advance(400)
+      const position = view.img().style.objectPosition
+      expect(position).toContain('clamp(')
+      return { ...view, position }
+    }
+
+    it('removes the old focal styles of a measured image at the install of a new src without one', async () => {
+      const { img, owner, rerender, position } = await displayed({})
+      const before = img()
+      rerender({ src: '/moss.jpg', focalPoint: undefined })
+      expect(img()).toBe(before)
+      expect(img().style.objectPosition).toBe(position)
+      intersect(owner())
+      resize(owner(), 300, 300)
+      expect(img().getAttribute('srcset')).toContain('moss')
+      expect(img().style.objectPosition).toBe('')
+      expect(owner().style.containerType).toBe('')
+    })
+
+    it('keeps the focal styles of a prepared image for the held image, then switches to the new ones at the install', async () => {
+      const { img, owner, rerender, position } = await displayed({ sizes: '100vw' })
+      const before = img()
+      rerender({ src: '/moss.jpg', focalPoint: { x: 10, y: 90 } })
+      expect(img()).toBe(before)
+      // The old image, held under the img and in it, stays positioned at its own focal point.
+      expect(img().style.objectPosition).toBe(position)
+      // The fern's focal point, 70 % 40 %, in the form the style normalizes it to.
+      expect(owner().style.backgroundPosition).toMatch(/-0\.7\*max.*-0\.4\*max/)
+      intersect(owner())
+      expect(img().getAttribute('srcset')).toContain('moss')
+      const moss = img().style.objectPosition
+      expect(moss).toContain('clamp(')
+      expect(moss).not.toBe(position)
+      load(img())
+      await advance(400)
+      expect(img().style.objectPosition).toBe(moss)
+    })
+  })
+
+  it('starts over with the placeholder for a new src without keepImage', async () => {
+    const { img, owner, before } = await swapped({ width: 320, height: 240, keepImage: false })
+    expect(img()).not.toBe(before)
+    expect(owner().style.backgroundColor).toBe('rgb(101, 67, 33)')
   })
 })
 
