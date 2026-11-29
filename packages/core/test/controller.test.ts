@@ -1246,6 +1246,49 @@ describe('keepImage', () => {
         expect(img.style.opacity).toBe('')
       })
 
+    for (const [kind, back] of [
+      ['the source that was decoding', { url: '/b.webp', keepImage: true }],
+      ['the carried source under other options', { url: '/c.webp', fadeDuration: 300, keepImage: true }],
+    ] as const)
+      it(`keeps the old image for ${kind}, set from a carried source's own loading report`, async () => {
+        const { img, box, fake, handle, states, displays } = await shown()
+        handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+        fake.decodeWith = 'hang'
+        await loadAndDecode(img, '/b.webp')
+        let again = true
+        handle.update({
+          url: '/c.webp',
+          loading: 'eager',
+          keepImage: true,
+          onStateChange: (state) => {
+            states.push(state)
+            if (state === 'loading' && again) {
+              again = false
+              handle.update({ ...back, loading: 'eager', onStateChange: (state) => states.push(state), onDisplay: (shown) => displays.push(shown.currentSrc as never) })
+            }
+          },
+        })
+        expect(box.style.backgroundImage).toBe(held)
+        fake.decodeWith = 'resolve'
+        if (back.url === '/b.webp') {
+          // B, already loaded, is adopted under the old image and fades in.
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual(['/b.webp'])
+          expect(img.style.opacity).toBe('1')
+        } else {
+          // C is written now and waits for its own load under the old image.
+          expect(img.getAttribute('src')).toBe('/c.webp')
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('loading')
+          expect(displays).toEqual([])
+          await loadAndDecode(img, '/c.webp')
+          expect(displays).toEqual(['/c.webp'])
+        }
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
     it('does not keep a new target whose decode failed', async () => {
       const { img, box, fake, handle, states } = await shown()
       handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })

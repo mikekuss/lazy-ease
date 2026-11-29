@@ -520,6 +520,9 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             live = false
             cleanups.forEach((cleanup) => cleanup())
             timers.forEach(clearTimeout)
+            // One this generation kept and never installed (a callback ended it during the install) leaves the img
+            // as it was, so the element records what it recorded before.
+            if (fades && kept && !assigned) targets[targetKey] = recorded
             // The image this generation kept, still painted, when the img no longer shows it (a target installed,
             // here or before it was carried, that neither displayed nor failed): the next source that keeps the
             // image takes it over as it is, with the attributes and sources the img has. Nothing runs that
@@ -532,8 +535,6 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             else if (hidden) clearStyle(img, FADE)
             // A displayed target kept for a new source, or one this generation kept and never replaced: the next
             // generation takes it over as it is.
-            // One this generation kept and never installed is still the img's, as recorded before an install began.
-            if (fades && kept && !assigned) targets[targetKey] = recorded
             if (fades && next && (shown || (kept && !assigned)) && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
             if (next) {
               unfocusImg?.(img)
