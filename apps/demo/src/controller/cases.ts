@@ -497,6 +497,41 @@ export const CASES: Case[] = [
     },
   },
   {
+    id: 'update-keep-again',
+    group: 'Lifecycle',
+    title: 'update() again before the new image is there',
+    about: 'A third source while the second one still loads keeps the first image too. Still no placeholder.',
+    async run(ctx) {
+      const photos = ctx.images.filter((image) => /\.jpe?g$/i.test(image.file) && ratioOf(image) > 1.2)
+      const [first, third] = [pick(photos, ctx, 3), portrait(ctx, 3)]
+      const second = ctx.images.find((image) => image.src !== first.src && image.src !== third.src) ?? third
+      const { box, img } = ctx.box(ctx.stage, 'frame ratio-3-2')
+      // The frame test checks that no frame shows it; the second source paints the same one.
+      box.dataset.newPlaceholder = third.color
+      const le = ctx.lazyEase({ loader: ctx.loader() })
+      const slow = ctx.loader({ params: { throttle: 'custom', latency: 1200, kbps: 400 } })
+      const options = (image: SourceImage) => ({ src: image.src, aspectRatio: 3 / 2, placeholder: third.color, ...metadata(image), loader: slow, keepImage: true })
+      const a = le.attach(img, { ...options(first), placeholder: first.color, loader: undefined, keepImage: undefined })
+      await ctx.expect('First source loaded', () => a.state === 'loaded' && box.style.backgroundColor === '' && box.style.backgroundImage === '')
+      const old = img.currentSrc
+      let painted = false
+      const stop = watchStyle(box, (style) => (painted ||= style.backgroundColor !== ''))
+      a.update(options(second))
+      ctx.log('update() to the second image, with keepImage')
+      await ctx.expect('Second source loading', () => a.state === 'loading')
+      a.update(options(third))
+      ctx.log('update() to the third image while the second loads')
+      ctx.assert('The box still shows the first image', box.style.backgroundImage.includes(old))
+      await ctx.expect('Third source loading', () => a.state === 'loading' && (img.getAttribute('srcset') ?? '').includes(third.src))
+      ctx.assert('Still the first image under the third', box.style.backgroundImage.includes(old))
+      await ctx.expect('Third source loaded', () => a.state === 'loaded' && (img.getAttribute('srcset') ?? '').includes(third.src), 8000)
+      await ctx.expect('First image released after the fade', () => box.style.backgroundImage === '' && img.style.opacity === '')
+      stop()
+      ctx.assert('No placeholder at any point', !painted)
+      ctx.assert('onDisplay for the first and the third source', a.displays.length === 2, `${a.displays.length} calls`)
+    },
+  },
+  {
     id: 'destroy',
     group: 'Lifecycle',
     title: 'destroy() during a slow load',

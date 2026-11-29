@@ -1113,7 +1113,8 @@ describe('keepImage', () => {
       ['still loading', (img: HTMLImageElement) => Object.assign(img, { complete: false })],
       ['failed', fail],
     ] as const)
-      it(`starts the old source over with its placeholder when it comes back while the new one is ${kind} (${change})`, async () => {
+      // An update while the new one still loads keeps the old image (below).
+      if (change === 'destroy' || kind === 'failed') it(`starts the old source over with its placeholder when it comes back while the new one is ${kind} (${change})`, async () => {
         const { le, img, box, handle, states, displays } = await shown()
         handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
         settle(img)
@@ -1136,6 +1137,114 @@ describe('keepImage', () => {
         vi.advanceTimersByTime(400)
         expect(box.style.backgroundColor).toBe('')
       })
+
+  describe('a source that changes again before the new one displays', () => {
+    for (const [kind, reach] of [
+      ['loading', () => {}],
+      // Loaded, but not decoded yet: the img has it, the box must not.
+      ['decoding', (img: HTMLImageElement, fake: { decodeWith: string }) => ((fake.decodeWith = 'hang'), load(img, '/b.webp'))],
+    ] as const)
+      for (const [next, url] of [
+        ['a third source', '/c.webp'],
+        ['the old source', '/a.webp'],
+      ] as const)
+        it(`keeps the old image, still painted, for ${next} while the new one is ${kind}`, async () => {
+          const { img, box, fake, handle, states, displays, boxAnimations } = await shown({ placeholder: 'blue' })
+          handle.update({ url: '/b.webp', loading: 'eager', placeholder: 'red', keepImage: true })
+          Object.assign(img, { complete: false })
+          reach(img, fake)
+          await flush()
+          handle.update({ url, placeholder: 'green', keepImage: true })
+          // Waiting for the viewport: the old image on the box, the img hidden over it, no placeholder.
+          expect(box.style.backgroundImage).toBe(held)
+          expect(box.style.backgroundColor).toBe('')
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('idle')
+          fake.decodeWith = 'resolve'
+          intersect(box)
+          expect(img.getAttribute('src')).toBe(url)
+          expect(img.style.opacity).toBe('0')
+          expect(box.style.backgroundImage).toBe(held)
+          await loadAndDecode(img, url)
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual([expect.any(Event)])
+          expect(boxAnimations.at(-1)).toMatchObject({ keyframes: { backgroundImage: `url(${INERT})` } })
+          vi.advanceTimersByTime(400)
+          expect(box.style.backgroundImage).toBe('')
+          expect(img.style.opacity).toBe('')
+        })
+
+    it('keeps it through any number of sources, and for one that has not activated yet', async () => {
+      const { img, box, handle } = await shown()
+      // Not installed: the img still shows the old image.
+      handle.update({ url: '/b.webp', keepImage: true })
+      handle.update({ url: '/c.webp', loading: 'eager', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/c.webp')
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/d.webp', loading: 'eager', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/d.webp')
+      expect(img.style.opacity).toBe('0')
+      expect(box.style.backgroundImage).toBe(held)
+      await loadAndDecode(img, '/d.webp')
+      vi.advanceTimersByTime(400)
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('adopts the old image again when it comes back before the new one activated', async () => {
+      const { img, box, handle, states, displays } = await shown()
+      handle.update({ url: '/b.webp', keepImage: true })
+      handle.update({ url: '/a.webp', keepImage: true })
+      expect(states).toEqual(['idle', 'loaded'])
+      expect(displays).toEqual([undefined])
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('goes back to the placeholder for a source without keepImage, and after a failure of the new one', async () => {
+      const { img, box, handle } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/c.webp', placeholder: 'green' })
+      expect(img.getAttribute('src')).toBe(INERT)
+      expect(box.style.backgroundColor).toBe('green')
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('keeps the old image painted under a bare img, which the browser keeps showing', async () => {
+      document.body.innerHTML = `<img data-le alt="Fern" src="${INERT}">`
+      const img = document.querySelector('img')!
+      fakeImage(img)
+      const le = createLazyEase({ fadeDuration: 0 })
+      const handle = le.attach(img, { url: '/a.webp', loading: 'eager' })
+      await loadAndDecode(img, '/a.webp')
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/c.webp', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/b.webp')
+      expect(img.style.backgroundImage).toBe(held)
+      expect(img.style.opacity).toBe('')
+      intersect(img)
+      expect(img.getAttribute('src')).toBe('/c.webp')
+      await loadAndDecode(img, '/c.webp')
+      expect(img.style.backgroundImage).toBe('')
+    })
+
+    it('records the installed target, so a destroy before the next install leaves it to that source', async () => {
+      const { le, img, box, fake, handle } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      fake.decodeWith = 'hang'
+      await loadAndDecode(img, '/b.webp')
+      handle.update({ url: '/c.webp', keepImage: true })
+      handle.destroy()
+      // The element keeps what it has: the new target, no longer hidden, with no copy of the old image.
+      expect(img.getAttribute('src')).toBe('/b.webp')
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+      expect(le.attach(img, { url: '/b.webp' }).state).toBe('loaded')
+    })
+  })
 
   it('swaps directly with a zero fade, never showing an empty box', async () => {
     const { img, box, handle } = await shown({}, { fadeDuration: 0 })
