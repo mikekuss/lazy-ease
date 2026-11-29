@@ -9,6 +9,12 @@ export { media, MockIntersectionObserver, MockResizeObserver, probe } from '../.
 /** What the next decode() of any image does. */
 export const decoding = { behavior: 'resolve' as 'resolve' | 'reject' | 'hang' }
 
+/**
+ * Chromium: once a data: URI has loaded on the page, a new img with it as its src is complete at once,
+ * with its natural width (1 for the inert pixel). Set `cached` to that URI to emulate it.
+ */
+export const chromium = { cached: '' }
+
 interface Loading {
   complete?: boolean
   naturalWidth?: number
@@ -33,8 +39,9 @@ export function installDom(): void {
         loading.set(this, { ...loading.get(this), [name]: value })
       },
     })
-  field('complete', () => false)
-  field('naturalWidth', () => 0)
+  const cached = (img: HTMLImageElement) => !!chromium.cached && img.currentSrc === chromium.cached
+  field('complete', cached)
+  field('naturalWidth', (img) => +cached(img))
   field('currentSrc', (img) => img.getAttribute('src') ?? '')
   prototype.decode = () =>
     decoding.behavior === 'hang' ? new Promise(() => {}) : decoding.behavior === 'reject' ? Promise.reject(new Error('EncodingError')) : Promise.resolve()
@@ -44,6 +51,7 @@ export function installDom(): void {
 
 export function resetDom(): void {
   decoding.behavior = 'resolve'
+  chromium.cached = ''
 }
 
 /** Marks `img` as already loaded from `url`, as a cached image is before hydration. */
