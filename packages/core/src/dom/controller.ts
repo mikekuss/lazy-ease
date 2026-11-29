@@ -249,7 +249,7 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
       const deferredSources = () =>
         img.parentElement?.tagName === 'PICTURE' ? [...img.parentElement.querySelectorAll(':scope>source[data-le-srcset]')] : []
       const painted = PLACEHOLDER.map((property) => styleOf(surface)[property]!)
-      // Back to the styles the element had before the first generation.
+      // Back to the styles the element had before the first generation, or to a kept image.
       const unpaint = () => {
         clearStyle(img, FADE)
         PLACEHOLDER.forEach((property, i) => (styleOf(surface)[property] = painted[i]!))
@@ -266,12 +266,9 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
       // The <source> elements a generation activated, with their attributes from before the first one did:
       // an image kept for the next generation hands them on.
       const activated = new Map<Element, (string | null)[]>()
-      // Ends the generation, or keeps it under options that differ only in their functions and returns them.
+      // Ends the generation, or keeps it under options that differ only in their functions and returns them,
+      // or returns 1 when it hands its kept image on to the next generation (see `carried`).
       let stop: ((next?: Options) => unknown) | undefined
-      // The kept image as the box paints it (PLACEHOLDER's values), while a new source holds it. A generation
-      // that ends before its target displays hands it on to the next source that keeps the image, since the
-      // img may no longer show it.
-      let held: string[] | undefined
 
       const report = (next: LoadState) => {
         if (state === next) return
@@ -293,7 +290,11 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
        * generation before it threw: then the element belongs to the next one, and only the error goes on. The
        * callbacks called through `guard` never throw into it.
        */
-      const run = () => {
+      /**
+       * `carried`: the generation before kept the image and ended before its own target displayed or failed,
+       * handing it on. update() left the box painting it and the img as it is.
+       */
+      const run = (carried?: unknown) => {
         const deferred = deferredSources()
         const before = [img, ...deferred].map((element) => [element, snapshot(element)] as const)
         const recorded = targets[targetKey]
@@ -310,22 +311,24 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
           // `keepImage`, a displayed one stays, with its attributes, until install() replaces
           // them, and the box paints it in place of a placeholder, under the img the install hides.
           // `fades &&` at every use, so the self-starting scripts drop the whole path.
-          // An image handed on by a generation that ended before its own target displayed is kept as it was
-          // painted: the img may show that target by now, loaded or not.
-          const carried = fades && held
-          if (fades) held = undefined
+          // An image handed on is kept as it is painted, with the img as it is: the img may have the target of the
+          // generation that handed it on by now, loaded or not, and hidden by its install.
           const kept = fades && own && target && recorded && recorded[0] !== target && o.keepImage && (carried || (img.complete && img.naturalWidth > 0))
+          // The target of the generation that handed it on is this source's: adopted, with the styles update() left.
+          if (fades && carried && !kept) unpaint()
           if (own && target && recorded && recorded[0] !== target) {
             if (fades && kept) {
-              // On a bare img, the background is under its own image, which the browser keeps until the new one is there.
-              // A carried image is no longer the img's: hidden over its copy until the new target fades in.
-              if (carried && box) img.style.opacity = '0'
-              held =
-                carried ||
-                (({ objectFit: fit, objectPosition }) => ['', cssUrl(img.currentSrc), { fill: '100% 100%', none: 'auto', cover: 'cover' }[fit] ?? 'contain', objectPosition, 'no-repeat'])(
-                  getComputedStyle(img),
-                )
-              PLACEHOLDER.forEach((property, i) => (styleOf(owner)[property] = held![i]!))
+              if (!carried) {
+                const { objectFit: fit, objectPosition } = getComputedStyle(img)
+                // On a bare img, the background is under its own image, which the browser keeps until the new one is there.
+                clearStyle(owner, PLACEHOLDER)
+                Object.assign(owner.style, {
+                  backgroundImage: cssUrl(img.currentSrc),
+                  backgroundSize: { fill: '100% 100%', none: 'auto', cover: 'cover' }[fit] ?? 'contain',
+                  backgroundPosition: objectPosition,
+                  backgroundRepeat: 'no-repeat',
+                })
+              }
             } else restore([null, null, inert])
             for (const source of deferred)
               if (fades && kept)
@@ -393,7 +396,6 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             if (fades) fadeOut?.cancel()
             clearStyle(img, FADE)
             clearStyle(surface, PLACEHOLDER)
-            if (fades) held = undefined
           }
           const display = (event?: Event) => {
             shown = true
@@ -519,16 +521,17 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             live = false
             cleanups.forEach((cleanup) => cleanup())
             timers.forEach(clearTimeout)
-            // Still painted: the kept image, until this target displays or fails.
-            const hold = fades && held
+            // The image this generation kept, still painted (its target neither displayed nor failed): the next
+            // source that keeps the image takes it over as it is, with the attributes and sources this one
+            // installed. Nothing runs that release() would end.
+            if (fades && kept && !shown && state != 'error' && next?.keepImage && !isNative(next)) return 1
             // A fade cut short ends here, so the placeholder does not stay behind the image, and a kept
             // image is no longer painted under the img, nor under a new target still loading.
             if (shown || (fades && kept)) release()
             // A target still loading shows when it arrives, over the placeholder.
             else if (hidden) clearStyle(img, FADE)
-            // A displayed target kept for a new source: the next generation takes it over as it is. So does
-            // the image this generation kept, as painted, with the attributes and sources it installed.
-            if (fades && next && target && next.keepImage && !isNative(next) && (shown ? img.complete && img.naturalWidth > 0 : (held = hold))) return
+            // A displayed target kept for a new source: the next generation takes it over as it is.
+            if (fades && next && shown && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
             if (next) {
               unfocusImg?.(img)
               // Back to the placeholder: the old target must not show under the new source.
@@ -581,10 +584,12 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
         },
         update(next) {
           const resolved = resolve(next, img)
-          if (!stop || stop(resolved)) return
-          unpaint()
+          let carried
+          // Kept under the new options: they are `o` now.
+          if (!stop || (carried = stop(resolved)) === o) return
+          if (!(fades && carried)) unpaint()
           o = resolved
-          run()
+          run(fades && carried)
         },
         destroy,
       }
