@@ -288,11 +288,9 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
        * One generation: everything that belongs to one logical source. Sets `stop` to its cleanup. If it throws,
        * the element is released as it was, so a later attach can take it, unless the ThumbHash decoder ended the
        * generation before it threw: then the element belongs to the next one, and only the error goes on. The
-       * callbacks called through `guard` never throw into it.
-       */
-      /**
-       * `carried`: the generation before kept the image and ended before its own target displayed or failed,
-       * handing it on. update() left the box painting it and the img as it is.
+       * callbacks called through `guard` never throw into it. `carried`: the generation before kept the image and
+       * ended after installing its target, before that displayed or failed, handing the image on. update() left
+       * the box painting it and the img as it is.
        */
       const run = (carried?: unknown) => {
         const deferred = deferredSources()
@@ -486,10 +484,11 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
               img.style.opacity = '0'
               hidden = true
             }
-            assigned = true
             // An upgrade keeps the loaded state; the displayed image stays.
             if (!shown) report('loading')
+            // Assigned only once it is written: a callback that ended the generation above left the img as it was.
             if (!live) return
+            assigned = true
             for (const source of deferredSources()) {
               if (!activated.has(source)) activated.set(source, snapshot(source))
               const deferred = source.getAttribute('data-le-sizes')
@@ -533,7 +532,9 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             else if (hidden) clearStyle(img, FADE)
             // A displayed target kept for a new source, or one this generation kept and never replaced: the next
             // generation takes it over as it is.
-            if (fades && next && (shown || kept) && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
+            // One this generation kept and never installed is still the img's, as recorded before an install began.
+            if (fades && kept && !assigned) targets[targetKey] = recorded
+            if (fades && next && (shown || (kept && !assigned)) && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
             if (next) {
               unfocusImg?.(img)
               // Back to the placeholder: the old target must not show under the new source.

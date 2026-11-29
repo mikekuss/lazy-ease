@@ -1205,6 +1205,59 @@ describe('keepImage', () => {
         expect(img.style.opacity).toBe('')
       })
 
+    for (const [kind, back] of [
+      ['the old source', { url: '/a.webp', keepImage: true }],
+      ['the new source under other options', { url: '/b.webp', placeholder: 'green', keepImage: true }],
+    ] as const)
+      it(`keeps the old image for ${kind}, set from the new source's own loading report`, async () => {
+        const { img, box, handle, states, displays } = await shown()
+        let again = true
+        handle.update({
+          url: '/b.webp',
+          loading: 'eager',
+          keepImage: true,
+          onStateChange: (state) => {
+            states.push(state)
+            if (state === 'loading' && again) {
+              again = false
+              handle.update({ ...back, onStateChange: (state) => states.push(state) })
+            }
+          },
+        })
+        if (back.url === '/a.webp') {
+          // Never written: the old image is adopted again, as it is.
+          expect(img.getAttribute('src')).toBe('/a.webp')
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual([undefined])
+          expect(img.style.opacity).toBe('')
+          expect(box.style.backgroundImage).toBe('')
+          return
+        }
+        expect(box.style.backgroundImage).toBe(held)
+        expect(states.at(-1)).toBe('idle')
+        intersect(box)
+        expect(img.getAttribute('src')).toBe('/b.webp')
+        expect(img.style.opacity).toBe('0')
+        await loadAndDecode(img, '/b.webp')
+        expect(states.at(-1)).toBe('loaded')
+        expect(displays).toEqual([expect.any(Event)])
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
+    it('does not keep a new target whose decode failed', async () => {
+      const { img, box, fake, handle, states } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      fake.decodeWith = 'reject'
+      await loadAndDecode(img, '/b.webp')
+      expect(states.at(-1)).toBe('error')
+      handle.update({ url: '/c.webp', placeholder: 'green', keepImage: true })
+      expect(img.getAttribute('src')).toBe(INERT)
+      expect(box.style.backgroundColor).toBe('green')
+      expect(box.style.backgroundImage).toBe('')
+    })
+
     it('keeps it through any number of sources, and for one that has not activated yet', async () => {
       const { img, box, handle } = await shown()
       // Not installed: the img still shows the old image.

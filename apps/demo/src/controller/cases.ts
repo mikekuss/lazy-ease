@@ -504,7 +504,8 @@ export const CASES: Case[] = [
     async run(ctx) {
       const photos = ctx.images.filter((image) => /\.jpe?g$/i.test(image.file) && ratioOf(image) > 1.2)
       const [first, third] = [pick(photos, ctx, 3), portrait(ctx, 3)]
-      const second = ctx.images.find((image) => image.src !== first.src && image.src !== third.src) ?? third
+      // Any third image: the demo images are many, and the case needs three sources.
+      const second = ctx.images.find((image) => image.src !== first.src && image.src !== third.src)!
       const { box, img } = ctx.box(ctx.stage, 'frame ratio-3-2')
       // The frame test checks that no frame shows it; the second source paints the same one.
       box.dataset.newPlaceholder = third.color
