@@ -311,11 +311,11 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
           // `keepImage`, a displayed one stays, with its attributes, until install() replaces
           // them, and the box paints it in place of a placeholder, under the img the install hides.
           // `fades &&` at every use, so the self-starting scripts drop the whole path.
-          // An image handed on is kept as it is painted, with the img as it is: the img may have the target of the
-          // generation that handed it on by now, loaded or not, and hidden by its install.
-          const kept = fades && own && target && recorded && recorded[0] !== target && o.keepImage && (carried || (img.complete && img.naturalWidth > 0))
-          // The target of the generation that handed it on is this source's: adopted, with the styles update() left.
-          if (fades && carried && !kept) unpaint()
+          // An image handed on is kept as it is painted, with the img as it is: it has the target the generation
+          // that handed it on installed, loaded or not, and hidden. When that target is this source's, it is adopted
+          // under the kept image and fades in once it displays.
+          // Always kept when carried: the img has the target the record names (`own`), and the options keep the image.
+          const kept = fades && own && target && recorded && o.keepImage && (carried || (recorded[0] !== target && img.complete && img.naturalWidth > 0))
           if (own && target && recorded && recorded[0] !== target) {
             if (fades && kept) {
               if (!carried) {
@@ -521,17 +521,19 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
             live = false
             cleanups.forEach((cleanup) => cleanup())
             timers.forEach(clearTimeout)
-            // The image this generation kept, still painted (its target neither displayed nor failed): the next
-            // source that keeps the image takes it over as it is, with the attributes and sources this one
-            // installed. Nothing runs that release() would end.
-            if (fades && kept && !shown && state != 'error' && next?.keepImage && !isNative(next)) return 1
+            // The image this generation kept, still painted, when the img no longer shows it (a target installed,
+            // here or before it was carried, that neither displayed nor failed): the next source that keeps the
+            // image takes it over as it is, with the attributes and sources the img has. Nothing runs that
+            // release() would end.
+            if (fades && kept && (assigned || carried) && !shown && state !== 'error' && next?.keepImage && !isNative(next)) return 1
             // A fade cut short ends here, so the placeholder does not stay behind the image, and a kept
             // image is no longer painted under the img, nor under a new target still loading.
             if (shown || (fades && kept)) release()
             // A target still loading shows when it arrives, over the placeholder.
             else if (hidden) clearStyle(img, FADE)
-            // A displayed target kept for a new source: the next generation takes it over as it is.
-            if (fades && next && shown && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
+            // A displayed target kept for a new source, or one this generation kept and never replaced: the next
+            // generation takes it over as it is.
+            if (fades && next && (shown || kept) && target && next.keepImage && !isNative(next) && img.complete && img.naturalWidth > 0) return
             if (next) {
               unfocusImg?.(img)
               // Back to the placeholder: the old target must not show under the new source.

@@ -1174,6 +1174,37 @@ describe('keepImage', () => {
           expect(img.style.opacity).toBe('')
         })
 
+    for (const decoding of [false, true])
+      it(`keeps the old image when the source goes back to the new one while it is ${decoding ? 'decoding' : 'loading'}, and fades that in`, async () => {
+        const { img, box, fake, handle, states, displays, boxAnimations } = await shown()
+        handle.update({ url: '/b.webp', loading: 'eager', placeholder: 'red', keepImage: true })
+        Object.assign(img, { complete: false })
+        if (decoding) {
+          fake.decodeWith = 'hang'
+          load(img, '/b.webp')
+          await flush()
+        }
+        handle.update({ url: '/c.webp', keepImage: true })
+        // The same source again, under other options: it adopts what the img has, under the old image.
+        handle.update({ url: '/b.webp', placeholder: 'green', keepImage: true })
+        expect(img.getAttribute('src')).toBe('/b.webp')
+        expect(box.style.backgroundImage).toBe(held)
+        expect(box.style.backgroundColor).toBe('')
+        // A loaded target is adopted as any is, without waiting for its decode: it fades in at once.
+        if (!decoding) {
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('loading')
+          await loadAndDecode(img, '/b.webp')
+        }
+        expect(states.at(-1)).toBe('loaded')
+        expect(displays).toHaveLength(1)
+        expect(img.style.opacity).toBe('1')
+        expect(boxAnimations.at(-1)).toMatchObject({ keyframes: { backgroundImage: `url(${INERT})` } })
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
     it('keeps it through any number of sources, and for one that has not activated yet', async () => {
       const { img, box, handle } = await shown()
       // Not installed: the img still shows the old image.
@@ -1201,7 +1232,7 @@ describe('keepImage', () => {
       expect(img.style.opacity).toBe('')
     })
 
-    it('goes back to the placeholder for a source without keepImage, and after a failure of the new one', async () => {
+    it('goes back to the placeholder for a source without keepImage', async () => {
       const { img, box, handle } = await shown()
       handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
       Object.assign(img, { complete: false })
