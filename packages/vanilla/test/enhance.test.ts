@@ -200,7 +200,7 @@ describe('enhance', () => {
     html(boxed('data-le-src="/fern.jpg"', 'measured') + boxed('data-le-url="/b.jpg"', 'prepared'))
     enhance(createLazyEase())
     expect(errors).toHaveLength(1)
-    expect(String(errors[0]![0])).toContain('src needs a loader')
+    expect(String(errors[0]![0])).toContain('TypeError: [lazy-ease] loader')
     expect($('#measured').hasAttribute('data-state')).toBe(false)
     expect(claimed(img('measured'))).toBe(false)
     expect($('#prepared').dataset.state).toBe('idle')
@@ -417,7 +417,7 @@ describe('the self-starting script', () => {
   it('reports measured images when no loader is configured', async () => {
     html(`<main data-le-auto>${boxed('data-le-src="/fern.jpg"', 'm')}</main>`)
     await start()
-    expect(String(errors[0]?.[0])).toContain('src needs a loader')
+    expect(String(errors[0]?.[0])).toContain('TypeError: [lazy-ease] loader')
   })
 })
 

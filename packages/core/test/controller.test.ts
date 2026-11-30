@@ -2219,7 +2219,7 @@ describe('a callback of a generation leaves its successor alone', () => {
           expect(img.style.objectPosition).toBe('')
           expect(box.getAttribute('data-state')).toBe('loading')
           expect(current.state).toBe('loading')
-          expect(() => le.attach(img, { url: '/x.webp' })).toThrow('already attached')
+          expect(() => le.attach(img, { url: '/x.webp' })).toThrow('[lazy-ease] attached')
           row.after?.(img, out)
         })
       }
@@ -2246,24 +2246,26 @@ describe('a callback of a generation leaves its successor alone', () => {
 })
 
 describe('validation', () => {
-  it.each<[string, AttachOptions]>([
-    ['measured and prepared', { src: '/a.jpg', srcset: '/a.webp 640w' }],
-    ['measured and url', { src: '/a.jpg', url: '/a.webp' }],
-    ['no source', {}],
-    ['sizes without srcset', { url: '/a.webp', sizes: '100vw' }],
-    ['native with sources', { priority: true, src: '/a.jpg' }],
-    ['height without width', { src: '/a.jpg', height: 10 }],
-    ['fill with width', { src: '/a.jpg', fill: true, width: 10 }],
-    ['width, height and ratio', { src: '/a.jpg', width: 10, height: 10, aspectRatio: 1 }],
-    ['browser crop without dimensions', { src: '/a.jpg', fill: true, crop: 'browser' }],
-    ['non-finite focus', { src: '/a.jpg', fill: true, focalPoint: { x: Number.NaN, y: 10 } }],
-    ['bad placeholder', { src: '/a.jpg', placeholder: 'red; color: blue' }],
-    ['thumbhash without a decoder', { src: '/a.jpg', placeholder: 'thumbhash:1QcSHQRnh493V4dIh4eXh1h4kJUI' }],
-    ['a measured source without a loader', { src: '/a.jpg', loader: undefined }],
-  ])('rejects %s before touching the element', (_, options) => {
+  it.each<[string, AttachOptions, string]>([
+    ['measured and prepared', { src: '/a.jpg', srcset: '/a.webp 640w' }, 'source'],
+    ['measured and url', { src: '/a.jpg', url: '/a.webp' }, 'source'],
+    ['no source', {}, 'source'],
+    ['sizes without srcset', { url: '/a.webp', sizes: '100vw' }, 'sizes'],
+    ['native with sources', { priority: true, src: '/a.jpg' }, 'source'],
+    ['height without width', { src: '/a.jpg', height: 10 }, 'height'],
+    ['fill with width', { src: '/a.jpg', fill: true, width: 10 }, 'fill'],
+    ['width, height and ratio', { src: '/a.jpg', width: 10, height: 10, aspectRatio: 1 }, 'height'],
+    ['browser crop without dimensions', { src: '/a.jpg', fill: true, crop: 'browser' }, 'crop'],
+    ['non-finite focus', { src: '/a.jpg', fill: true, focalPoint: { x: Number.NaN, y: 10 } }, 'focalPoint'],
+    ['bad placeholder', { src: '/a.jpg', placeholder: 'red; color: blue' }, 'placeholder'],
+    ['thumbhash without a decoder', { src: '/a.jpg', placeholder: 'thumbhash:1QcSHQRnh493V4dIh4eXh1h4kJUI' }, 'placeholder'],
+    ['a measured source without a loader', { src: '/a.jpg', loader: undefined }, 'loader'],
+  ])('rejects %s before touching the element', (_, options, option) => {
     const { img, box } = setup()
     const before = document.body.innerHTML
-    expect(() => createLazyEase(options.loader === undefined && 'loader' in options ? {} : { loader: webpLoader }).attach(img, options)).toThrow(TypeError)
+    const attach = () => createLazyEase(options.loader === undefined && 'loader' in options ? {} : { loader: webpLoader }).attach(img, options)
+    expect(attach).toThrow(TypeError)
+    expect(attach).toThrow(new TypeError(`[lazy-ease] ${option}`))
     expect(document.body.innerHTML).toBe(before)
     expect(box.hasAttribute('data-state')).toBe(false)
     // Not claimed either.
@@ -2275,13 +2277,13 @@ describe('ownership', () => {
   it('refuses a second attachment until the owner releases it', () => {
     const { img } = setup()
     const first = createLazyEase().attach(img, { url: '/a.webp' })
-    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
     first.destroy()
     first.destroy()
     createLazyEase().attach(img, { url: '/a.webp' })
     // A stale handle cannot release the new owner's claim.
     first.destroy()
-    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
   })
 
   it('is shared by separate copies of the package', async () => {
@@ -2291,7 +2293,7 @@ describe('ownership', () => {
     expect(copy.createLazyEase).not.toBe(createLazyEase)
     const { img, box } = setup()
     const handle = createLazyEase().attach(img, { url: '/a.webp' })
-    expect(() => copy.createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => copy.createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
     handle.destroy()
     const other = copy.createLazyEase().attach(img, { url: '/a.webp', loading: 'eager' })
     expect(box.getAttribute('data-state')).toBe('loading')
@@ -2827,13 +2829,13 @@ describe('without measured mode (@lazy-ease/core/prepared)', () => {
     for (const config of [{}, { loader: webpLoader }]) {
       const { img, box } = boxed()
       const before = document.body.innerHTML
-      expect(() => createPrepared(config).attach(img, { src: '/a.jpg', loading: 'eager' })).toThrow('[lazy-ease] src needs createLazyEase from @lazy-ease/core')
+      expect(() => createPrepared(config).attach(img, { src: '/a.jpg', loading: 'eager' })).toThrow(new TypeError('[lazy-ease] src'))
       expect(document.body.innerHTML).toBe(before)
       expect(box.hasAttribute('data-state')).toBe(false)
     }
     const { img } = boxed()
     const handle = createPrepared({ loader: webpLoader }).attach(img, { url: '/a.webp' })
-    expect(() => handle.update({ src: '/a.jpg' })).toThrow(/src needs createLazyEase/)
+    expect(() => handle.update({ src: '/a.jpg' })).toThrow(new TypeError('[lazy-ease] src'))
   })
 })
 

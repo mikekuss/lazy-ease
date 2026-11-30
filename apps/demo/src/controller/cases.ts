@@ -586,7 +586,7 @@ export const CASES: Case[] = [
       } catch (error) {
         message = (error as Error).message
       }
-      ctx.assert('Second attach throws', message.includes('already attached'), message)
+      ctx.assert('Second attach throws', message === '[lazy-ease] attached', message)
       first.destroy()
       const second = ctx.lazyEase({ loader }).attach(img, { src: image.src, aspectRatio: 3 / 2, ...metadata(image) })
       await ctx.expect('Attaches after destroy() and loads', () => second.state === 'loaded')

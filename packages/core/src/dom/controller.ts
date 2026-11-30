@@ -181,12 +181,11 @@ const shape = (o: Options) => JSON.stringify(o, (key, value) => (key == 'root' |
 
 /**
  * A controller instance, with measured mode when `measure` is given, and
- * `unfocusImg` to remove the focal styles it set on an img; `noSrc` is the
- * error for a `src` it cannot load. Creating it does nothing: observers and
+ * `unfocusImg` to remove the focal styles it set on an img. Creating it does nothing: observers and
  * format detection start on first need. Several instances, and several
  * copies of the package, can share one page.
  */
-export function createController(config: LazyEaseConfig, measure?: Measure, noSrc?: string, unfocusImg?: (img: HTMLImageElement) => void): LazyEase {
+export function createController(config: LazyEaseConfig, measure?: Measure, unfocusImg?: (img: HTMLImageElement) => void): LazyEase {
   /** Attach options over the instance's config over the defaults, validated; with `img` (update) also against the observer. */
   const resolve = (options: AttachOptions, img?: HTMLImageElement): Options => {
     const o: Options = { rootMargin: '400px', fadeDuration: 400, decodeTimeout: 250, quality: 75, ...config }
@@ -196,23 +195,27 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
     }
     const sources = +(o.src !== undefined) + +(o.srcset !== undefined || o.url !== undefined)
     const focus = o.focalPoint
+    // The option at fault, short: every bundle carries these (core README, Errors).
     const problem =
       (isNative(o) ? sources : sources - 1)
-        ? 'needs exactly one of src, srcset/url or native'
+        ? 'source'
         : o.sizes !== undefined && o.srcset === undefined
-          ? 'sizes needs srcset'
+          ? 'sizes'
           : o.src !== undefined && !(measure && o.loader) && !isDirect(o.src, o.domains)
-            ? noSrc!
+            ? // Without measured mode (the prepared controller) no loader helps.
+              measure
+              ? 'loader'
+              : 'src'
             : o.height !== undefined && (o.width === undefined || o.aspectRatio !== undefined)
-              ? 'height needs width and no aspectRatio'
+              ? 'height'
               : o.fill && (o.width ?? o.height) !== undefined
-                ? 'fill excludes width and height'
+                ? 'fill'
                 : o.crop === 'browser' && !(o.srcWidth && o.srcHeight)
-                  ? 'browser crop needs srcWidth and srcHeight'
+                  ? 'crop'
                   : focus && !(isFinite(focus.x) && isFinite(focus.y))
-                    ? 'focalPoint needs finite x and y'
+                    ? 'focalPoint'
                     : o.placeholder !== undefined && !parsePlaceholder(o.placeholder, o.thumbhash)
-                      ? 'invalid placeholder'
+                      ? 'placeholder'
                       : ''
     if (problem) throw new TypeError(`[lazy-ease] ${problem}`)
     // What the next generation could still reject, found before update() ends the current one: a root or margin
@@ -228,7 +231,7 @@ export function createController(config: LazyEaseConfig, measure?: Measure, noSr
       // Global, so every copy of the package on the page sees the claim.
       const key = Symbol.for('lazy-ease.attachment')
       const claims = img as unknown as Record<symbol, object | undefined>
-      if (claims[key]) throw new Error('[lazy-ease] The image is already attached')
+      if (claims[key]) throw new Error('[lazy-ease] attached')
       const claim = (claims[key] = {})
       // The logical source whose target the element has, with the src it wrote and the
       // placeholder src it replaced, recorded when it is installed or adopted, kept past

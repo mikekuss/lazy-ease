@@ -62,6 +62,22 @@ handle.destroy() // releases listeners, observers, timers and the claim on the e
 | `loading: 'eager'`, `root`, `rootMargin`, `dwellTime` | When to activate. Default: within 400px of the viewport, observed through one shared IntersectionObserver per root and margin. A root or margin the IntersectionObserver refuses throws and leaves the element as it was; on `update` the displayed image stays. |
 | `fadeDuration`, `reveal`, `onStateChange(state, img)`, `onDisplay(img, event?)` | A 400 ms fade after load and decode, skipped for reduced motion. `reveal` takes keyframes for the fade instead: `focusReveal` sharpens the image from a blur of 8 % of the box's longer edge, masked to the image's box (its own `clip-path` still applies, a `mask` of its own is replaced during the reveal), and any `(edge) => Keyframe[]` works; one that throws gets the plain fade, and its error is reported. It starts from explicit keyframes and takes the box size from a ResizeObserver, so the controller reads no layout for it. `onDisplay` reports the first display of each source once, with the load event only when one was observed. |
 
+Invalid options throw a `TypeError` before the element is touched. Its message names the option at fault, short, because every bundle carries it:
+
+| Message | Meaning |
+| --- | --- |
+| `[lazy-ease] source` | Not exactly one source mode: `src`, `srcset`/`url`, or native (`priority`, `loading: 'native'`). |
+| `[lazy-ease] sizes` | `sizes` without `srcset`. |
+| `[lazy-ease] loader` | A measured `src` without a `loader`, and it does not load directly. |
+| `[lazy-ease] src` | The same with the prepared controller, which has no measured mode. |
+| `[lazy-ease] height` | `height` without `width`, or with `aspectRatio`. |
+| `[lazy-ease] fill` | `fill` with `width` or `height`. |
+| `[lazy-ease] crop` | `crop: 'browser'` without `srcWidth` and `srcHeight`. |
+| `[lazy-ease] focalPoint` | A focal point without finite `x` and `y`. |
+| `[lazy-ease] placeholder` | A placeholder that is not a color, a data URI, `'none'`, or `thumbhash:` with a registered decoder. |
+
+A second `attach()` to an image that is still attached throws an `Error`, `[lazy-ease] attached`.
+
 External URLs, SVG and GIF load directly. A measured image requests the best format its loader declares other than AVIF, WebP first, or `'auto'` for `formats: 'auto'`. For AVIF, pass `detectFormat: detectAvif` in the config: with AVIF and another format declared, an AVIF decode test then runs once per page, on first need; if it takes longer than 200 ms, the image takes the best declared format other than AVIF, WebP if declared, otherwise JPEG. Without it a loader that declares AVIF besides other formats gets the best of those, `['avif', 'jpeg']` JPEG, which a development build reports once on the console; a loader that declares only AVIF gets AVIF, and a single declared format never calls the detector. Any `(formats) => format | Promise<format>` works as `detectFormat`; it is left out of a bundle that does not import it. A detector that throws or rejects is reported as an uncaught error, and the image takes the format it would take without one.
 
 ```ts
@@ -86,7 +102,7 @@ Measured images grow their candidates after a 200 ms trailing debounce and never
 
 ### Without measured mode
 
-`createLazyEase` from `@lazy-ease/core/prepared` is the same controller without measured mode, for pages whose templates write every candidate list or URL, or native sources: about 1.8 to 1.9 kB less after Brotli. Prepared, native and direct sources (external URLs, SVG, GIF) work as above; a `src` that the loader would build URLs for throws `src needs createLazyEase from @lazy-ease/core` before the element is touched.
+`createLazyEase` from `@lazy-ease/core/prepared` is the same controller without measured mode, for pages whose templates write every candidate list or URL, or native sources: about 1.8 to 1.9 kB less after Brotli. Prepared, native and direct sources (external URLs, SVG, GIF) work as above; a `src` that the loader would build URLs for throws `[lazy-ease] src` before the element is touched.
 
 ```ts
 import { createLazyEase } from '@lazy-ease/core/prepared'

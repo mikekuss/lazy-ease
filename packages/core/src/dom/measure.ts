@@ -139,5 +139,5 @@ const measure: Measure = (src, o, mode, focus, img, box, surface, live, later, c
  * `@lazy-ease/core/prepared` is the same controller without measured mode.
  */
 export function createLazyEase(config: LazyEaseConfig = {}): LazyEase {
-  return createController(config, measure, 'src needs a loader', refocus)
+  return createController(config, measure, refocus)
 }
