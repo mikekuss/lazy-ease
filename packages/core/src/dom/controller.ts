@@ -130,7 +130,9 @@ export interface LazyEase {
 
 const INERT = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='
 // The repeat only for a kept image, which the self-starting scripts never paint.
-const PLACEHOLDER = ['backgroundColor', 'backgroundImage', 'backgroundSize', 'backgroundPosition', ...(fades ? ['backgroundRepeat'] : [])]
+const PLACEHOLDER = fades
+  ? ['backgroundColor', 'backgroundImage', 'backgroundSize', 'backgroundPosition', 'backgroundRepeat']
+  : ['backgroundColor', 'backgroundImage', 'backgroundSize', 'backgroundPosition']
 const FADE = ['opacity', 'transition']
 const ATTRIBUTES = ['sizes', 'srcset', 'src']
 
@@ -239,10 +241,9 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
       const targetKey = Symbol.for('lazy-ease.target')
       const targets = img as unknown as Record<symbol, [string, string | null | undefined, string] | undefined>
 
+      // The box, or the img without one: the element that is painted, measured and observed.
       const owner = img.closest<HTMLElement>('[data-le]') ?? img
       const box = owner === img ? undefined : owner
-      // The box, or the img without one: the element that is painted, measured and observed.
-      const surface = owner
       const attribute = (name: string) => img.getAttribute(name)
       const initialSrc = attribute('src')
       // A data: src is the placeholder, unless an earlier attachment set it as the target;
@@ -251,20 +252,18 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
         initialSrc?.startsWith('data:') && initialSrc !== targets[targetKey]?.[1] ? initialSrc : (targets[targetKey]?.[2] ?? INERT)
       const deferredSources = () =>
         img.parentElement?.tagName === 'PICTURE' ? [...img.parentElement.querySelectorAll(':scope>source[data-le-srcset]')] : []
-      const painted = PLACEHOLDER.map((property) => styleOf(surface)[property]!)
+      const painted = PLACEHOLDER.map((property) => styleOf(owner)[property]!)
       // Back to the styles the element had before the first generation, or to a kept image.
       const unpaint = () => {
         clearStyle(img, FADE)
-        PLACEHOLDER.forEach((property, i) => (styleOf(surface)[property] = painted[i]!))
+        PLACEHOLDER.forEach((property, i) => (styleOf(owner)[property] = painted[i]!))
       }
       const snapshot = (element: Element = img) => ATTRIBUTES.map((name) => element.getAttribute(name))
+      // Sets an attribute that differs, removes one for null or undefined.
+      const put = (element: Element, name: string, value?: string | null) =>
+        value == null ? element.removeAttribute(name) : element.getAttribute(name) !== value && element.setAttribute(name, value)
       // In this order: sizes before srcset, or the browser selects for 100vw first.
-      const restore = (values: (string | null | undefined)[], element: Element = img) =>
-        ATTRIBUTES.forEach((name, i) => {
-          const value = values[i]
-          if (value == null) element.removeAttribute(name)
-          else if (element.getAttribute(name) !== value) element.setAttribute(name, value)
-        })
+      const restore = (values: (string | null | undefined)[], element: Element = img) => ATTRIBUTES.forEach((name, i) => put(element, name, values[i]))
       let state: LoadState | undefined
       // The <source> elements a generation activated, with their attributes from before the first one did:
       // an image kept for the next generation hands them on.
@@ -381,8 +380,8 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
           const mode: Mode = o.fill ? 'fill' : o.height !== undefined ? 'fixed' : o.aspectRatio !== undefined ? 'ratio' : 'intrinsic'
           const focus = mode === 'intrinsic' ? undefined : normalizeFocalPoint(o.focalPoint)
           const paint = (style: StyleRecord) => {
-            clearStyle(surface, PLACEHOLDER)
-            Object.assign(surface.style, focus && style.backgroundImage ? { ...style, backgroundPosition: percentPosition(focus) } : style)
+            clearStyle(owner, PLACEHOLDER)
+            Object.assign(owner.style, focus && style.backgroundImage ? { ...style, backgroundPosition: percentPosition(focus) } : style)
           }
           if (placeholder) paint(placeholder.style)
           // No fade: none set, or reduced motion.
@@ -396,7 +395,7 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
             fade?.cancel()
             if (fades) fadeOut?.cancel()
             clearStyle(img, FADE)
-            clearStyle(surface, PLACEHOLDER)
+            clearStyle(owner, PLACEHOLDER)
           }
           const display = (event?: Event) => {
             shown = true
@@ -429,8 +428,8 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
               // A kept image fades out the same way.
               if (fades && (kept || (placeholder ?? o).transparent)) {
                 const [from, to] = revealed ? [0.25, 0.6] : [0.4, 0.8]
-                const { backgroundImage, backgroundColor } = surface.style
-                fadeOut = surface.animate?.(
+                const { backgroundImage, backgroundColor } = owner.style
+                fadeOut = owner.animate?.(
                   { ...(backgroundImage && { backgroundImage: `url(${INERT})` }), ...(backgroundColor && { backgroundColor: 'transparent' }) },
                   { duration: (to - from) * fadeMs, delay: from * fadeMs, fill: 'forwards' },
                 )
@@ -510,7 +509,7 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
             }
             // The focal styles of an image kept or replaced go in the task that installs the new target:
             // measure replaces them.
-            if (o.src !== undefined && !isDirect(o.src, o.domains)) measure!(o.src, o, mode, focus, img, box, surface, () => live, later, cancel, cleanups, install)
+            if (o.src !== undefined && !isDirect(o.src, o.domains)) measure!(o.src, o, mode, focus, img, box, owner, () => live, later, cancel, cleanups, install)
             else {
               unfocusImg?.(img)
               install(o.srcset, o.sizes, o.src ?? o.url)
@@ -572,15 +571,14 @@ export function createController(config: LazyEaseConfig, measure?: Measure, unfo
             }
           } else if (o.loading === 'eager') activate()
           // Throws when there is no IntersectionObserver for this root and margin.
-          else cleanups.push(whenVisible(surface, o, activate))
+          else cleanups.push(whenVisible(owner, o, activate))
         } catch (error) {
           if (!live) throw error
           destroy()
           before.forEach(([element, values]) => restore(values, element))
           targets[targetKey] = recorded
           unpaint()
-          if (prior === null) owner.removeAttribute('data-state')
-          else owner.setAttribute('data-state', prior)
+          put(owner, 'data-state', prior)
           throw error
         }
       }
