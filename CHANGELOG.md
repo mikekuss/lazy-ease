@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Added
 
 - `@lazy-ease/core`, `@lazy-ease/react`: a `keepImage` option, off by default. When `update()` (or a React re-render) gives a displayed image a new logical source, the old image stays on display until the new one has loaded and decoded, then crossfades to it, with no placeholder in between. The box paints the old image (with its `object-fit` and `object-position`) under the img while the new target loads; until the new source activates, the img keeps its old attributes and focal styles. A new source that fails shows the error state, without the old image. An image that is still loading with nothing kept, or failed, goes back to the placeholder as before. In core, a source that `update()` changes again before the new one displays keeps the old image too, for any number of calls, when it goes back to the old source and when it comes back to the one that was loading (which then fades in over the old image); in a box, a new image that has loaded but not decoded stays hidden under the old one. It also works for `attach()` after `destroy()` with another source, and in React for a new `src` without a remount. The self-starting scripts don't carry it.
@@ -137,7 +139,8 @@ First release, implementing the [v1 design spec](docs/design-spec.md).
 
 - Measured mode now sets `sizes` before `srcset`. WebKit selects a candidate as soon as `srcset` is set, so it used to fetch the `100vw` candidate first and then the right one.
 
-[Unreleased]: https://github.com/mikekuss/lazy-ease/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/mikekuss/lazy-ease/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/mikekuss/lazy-ease/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/mikekuss/lazy-ease/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/mikekuss/lazy-ease/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/mikekuss/lazy-ease/compare/v0.2.0...v0.3.0
