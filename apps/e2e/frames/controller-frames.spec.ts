@@ -40,7 +40,8 @@
  * A frame fails when it is an overlay that is not explained, or when it is
  * blank right after the placeholder and before the image (a gap between
  * placeholder and image; blank while scrolled out of a scroll root is fine).
- * A box whose `data-new-placeholder` names a color (`update-keep`) keeps its
+ * A box whose `data-new-placeholder` names a color (`update-keep`,
+ * `update-keep-again`) keeps its
  * old image until the new one is there: no frame may match that placeholder
  * (N, a clone painted with it), and none after the first image may be blank.
  * An anchor is never explained by itself, so a settled frame of alt text
@@ -79,6 +80,7 @@ const FILMED = [
   'failed-upgrade',
   'update',
   'update-keep',
+  'update-keep-again',
   'no-fade',
 ]
 

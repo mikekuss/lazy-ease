@@ -5,8 +5,8 @@ export type { AttachOptions, Attachment, LazyEase, LazyEaseConfig, LoadState } f
 /**
  * The controller of `@lazy-ease/core` without measured mode, for pages whose
  * images all have prepared (`srcset`, `url`), native or direct sources: a
- * `src` the loader would build URLs for throws. The rest behaves the same.
+ * `src` the loader would build URLs for throws `[lazy-ease] src`. The rest behaves the same.
  */
 export function createLazyEase(config: LazyEaseConfig = {}): LazyEase {
-  return createController(config, undefined, 'src needs createLazyEase from @lazy-ease/core')
+  return createController(config)
 }

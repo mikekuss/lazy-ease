@@ -1113,7 +1113,8 @@ describe('keepImage', () => {
       ['still loading', (img: HTMLImageElement) => Object.assign(img, { complete: false })],
       ['failed', fail],
     ] as const)
-      it(`starts the old source over with its placeholder when it comes back while the new one is ${kind} (${change})`, async () => {
+      // An update while the new one still loads keeps the old image (below).
+      if (change === 'destroy' || kind === 'failed') it(`starts the old source over with its placeholder when it comes back while the new one is ${kind} (${change})`, async () => {
         const { le, img, box, handle, states, displays } = await shown()
         handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
         settle(img)
@@ -1136,6 +1137,241 @@ describe('keepImage', () => {
         vi.advanceTimersByTime(400)
         expect(box.style.backgroundColor).toBe('')
       })
+
+  describe('a source that changes again before the new one displays', () => {
+    for (const [kind, reach] of [
+      ['loading', () => {}],
+      // Loaded, but not decoded yet: the img has it, the box must not.
+      ['decoding', (img: HTMLImageElement, fake: { decodeWith: string }) => ((fake.decodeWith = 'hang'), load(img, '/b.webp'))],
+    ] as const)
+      for (const [next, url] of [
+        ['a third source', '/c.webp'],
+        ['the old source', '/a.webp'],
+      ] as const)
+        it(`keeps the old image, still painted, for ${next} while the new one is ${kind}`, async () => {
+          const { img, box, fake, handle, states, displays, boxAnimations } = await shown({ placeholder: 'blue' })
+          handle.update({ url: '/b.webp', loading: 'eager', placeholder: 'red', keepImage: true })
+          Object.assign(img, { complete: false })
+          reach(img, fake)
+          await flush()
+          handle.update({ url, placeholder: 'green', keepImage: true })
+          // Waiting for the viewport: the old image on the box, the img hidden over it, no placeholder.
+          expect(box.style.backgroundImage).toBe(held)
+          expect(box.style.backgroundColor).toBe('')
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('idle')
+          fake.decodeWith = 'resolve'
+          intersect(box)
+          expect(img.getAttribute('src')).toBe(url)
+          expect(img.style.opacity).toBe('0')
+          expect(box.style.backgroundImage).toBe(held)
+          await loadAndDecode(img, url)
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual([expect.any(Event)])
+          expect(boxAnimations.at(-1)).toMatchObject({ keyframes: { backgroundImage: `url(${INERT})` } })
+          vi.advanceTimersByTime(400)
+          expect(box.style.backgroundImage).toBe('')
+          expect(img.style.opacity).toBe('')
+        })
+
+    for (const decoding of [false, true])
+      it(`keeps the old image when the source goes back to the new one while it is ${decoding ? 'decoding' : 'loading'}, and fades that in`, async () => {
+        const { img, box, fake, handle, states, displays, boxAnimations } = await shown()
+        handle.update({ url: '/b.webp', loading: 'eager', placeholder: 'red', keepImage: true })
+        Object.assign(img, { complete: false })
+        if (decoding) {
+          fake.decodeWith = 'hang'
+          load(img, '/b.webp')
+          await flush()
+        }
+        handle.update({ url: '/c.webp', keepImage: true })
+        // The same source again, under other options: it adopts what the img has, under the old image.
+        handle.update({ url: '/b.webp', placeholder: 'green', keepImage: true })
+        expect(img.getAttribute('src')).toBe('/b.webp')
+        expect(box.style.backgroundImage).toBe(held)
+        expect(box.style.backgroundColor).toBe('')
+        // A loaded target is adopted as any is, without waiting for its decode: it fades in at once.
+        if (!decoding) {
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('loading')
+          await loadAndDecode(img, '/b.webp')
+        }
+        expect(states.at(-1)).toBe('loaded')
+        expect(displays).toHaveLength(1)
+        expect(img.style.opacity).toBe('1')
+        expect(boxAnimations.at(-1)).toMatchObject({ keyframes: { backgroundImage: `url(${INERT})` } })
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
+    for (const [kind, back] of [
+      ['the old source', { url: '/a.webp', keepImage: true }],
+      ['the new source under other options', { url: '/b.webp', placeholder: 'green', keepImage: true }],
+    ] as const)
+      it(`keeps the old image for ${kind}, set from the new source's own loading report`, async () => {
+        const { img, box, handle, states, displays } = await shown()
+        let again = true
+        handle.update({
+          url: '/b.webp',
+          loading: 'eager',
+          keepImage: true,
+          onStateChange: (state) => {
+            states.push(state)
+            if (state === 'loading' && again) {
+              again = false
+              handle.update({ ...back, onStateChange: (state) => states.push(state) })
+            }
+          },
+        })
+        if (back.url === '/a.webp') {
+          // Never written: the old image is adopted again, as it is.
+          expect(img.getAttribute('src')).toBe('/a.webp')
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual([undefined])
+          expect(img.style.opacity).toBe('')
+          expect(box.style.backgroundImage).toBe('')
+          return
+        }
+        expect(box.style.backgroundImage).toBe(held)
+        expect(states.at(-1)).toBe('idle')
+        intersect(box)
+        expect(img.getAttribute('src')).toBe('/b.webp')
+        expect(img.style.opacity).toBe('0')
+        await loadAndDecode(img, '/b.webp')
+        expect(states.at(-1)).toBe('loaded')
+        expect(displays).toEqual([expect.any(Event)])
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
+    for (const [kind, back] of [
+      ['the source that was decoding', { url: '/b.webp', keepImage: true }],
+      ['the carried source under other options', { url: '/c.webp', fadeDuration: 300, keepImage: true }],
+    ] as const)
+      it(`keeps the old image for ${kind}, set from a carried source's own loading report`, async () => {
+        const { img, box, fake, handle, states, displays } = await shown()
+        handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+        fake.decodeWith = 'hang'
+        await loadAndDecode(img, '/b.webp')
+        let again = true
+        handle.update({
+          url: '/c.webp',
+          loading: 'eager',
+          keepImage: true,
+          onStateChange: (state) => {
+            states.push(state)
+            if (state === 'loading' && again) {
+              again = false
+              handle.update({ ...back, loading: 'eager', onStateChange: (state) => states.push(state), onDisplay: (shown) => displays.push(shown.currentSrc as never) })
+            }
+          },
+        })
+        expect(box.style.backgroundImage).toBe(held)
+        fake.decodeWith = 'resolve'
+        if (back.url === '/b.webp') {
+          // B, already loaded, is adopted under the old image and fades in.
+          expect(states.at(-1)).toBe('loaded')
+          expect(displays).toEqual(['/b.webp'])
+          expect(img.style.opacity).toBe('1')
+        } else {
+          // C is written now and waits for its own load under the old image.
+          expect(img.getAttribute('src')).toBe('/c.webp')
+          expect(img.style.opacity).toBe('0')
+          expect(states.at(-1)).toBe('loading')
+          expect(displays).toEqual([])
+          await loadAndDecode(img, '/c.webp')
+          expect(displays).toEqual(['/c.webp'])
+        }
+        vi.advanceTimersByTime(400)
+        expect(box.style.backgroundImage).toBe('')
+        expect(img.style.opacity).toBe('')
+      })
+
+    it('does not keep a new target whose decode failed', async () => {
+      const { img, box, fake, handle, states } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      fake.decodeWith = 'reject'
+      await loadAndDecode(img, '/b.webp')
+      expect(states.at(-1)).toBe('error')
+      handle.update({ url: '/c.webp', placeholder: 'green', keepImage: true })
+      expect(img.getAttribute('src')).toBe(INERT)
+      expect(box.style.backgroundColor).toBe('green')
+      expect(box.style.backgroundImage).toBe('')
+    })
+
+    it('keeps it through any number of sources, and for one that has not activated yet', async () => {
+      const { img, box, handle } = await shown()
+      // Not installed: the img still shows the old image.
+      handle.update({ url: '/b.webp', keepImage: true })
+      handle.update({ url: '/c.webp', loading: 'eager', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/c.webp')
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/d.webp', loading: 'eager', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/d.webp')
+      expect(img.style.opacity).toBe('0')
+      expect(box.style.backgroundImage).toBe(held)
+      await loadAndDecode(img, '/d.webp')
+      vi.advanceTimersByTime(400)
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('adopts the old image again when it comes back before the new one activated', async () => {
+      const { img, box, handle, states, displays } = await shown()
+      handle.update({ url: '/b.webp', keepImage: true })
+      handle.update({ url: '/a.webp', keepImage: true })
+      expect(states).toEqual(['idle', 'loaded'])
+      expect(displays).toEqual([undefined])
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('goes back to the placeholder for a source without keepImage', async () => {
+      const { img, box, handle } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/c.webp', placeholder: 'green' })
+      expect(img.getAttribute('src')).toBe(INERT)
+      expect(box.style.backgroundColor).toBe('green')
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+    })
+
+    it('keeps the old image painted under a bare img, which the browser keeps showing', async () => {
+      document.body.innerHTML = `<img data-le alt="Fern" src="${INERT}">`
+      const img = document.querySelector('img')!
+      fakeImage(img)
+      const le = createLazyEase({ fadeDuration: 0 })
+      const handle = le.attach(img, { url: '/a.webp', loading: 'eager' })
+      await loadAndDecode(img, '/a.webp')
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      Object.assign(img, { complete: false })
+      handle.update({ url: '/c.webp', keepImage: true })
+      expect(img.getAttribute('src')).toBe('/b.webp')
+      expect(img.style.backgroundImage).toBe(held)
+      expect(img.style.opacity).toBe('')
+      intersect(img)
+      expect(img.getAttribute('src')).toBe('/c.webp')
+      await loadAndDecode(img, '/c.webp')
+      expect(img.style.backgroundImage).toBe('')
+    })
+
+    it('records the installed target, so a destroy before the next install leaves it to that source', async () => {
+      const { le, img, box, fake, handle } = await shown()
+      handle.update({ url: '/b.webp', loading: 'eager', keepImage: true })
+      fake.decodeWith = 'hang'
+      await loadAndDecode(img, '/b.webp')
+      handle.update({ url: '/c.webp', keepImage: true })
+      handle.destroy()
+      // The element keeps what it has: the new target, no longer hidden, with no copy of the old image.
+      expect(img.getAttribute('src')).toBe('/b.webp')
+      expect(box.style.backgroundImage).toBe('')
+      expect(img.style.opacity).toBe('')
+      expect(le.attach(img, { url: '/b.webp' }).state).toBe('loaded')
+    })
+  })
 
   it('swaps directly with a zero fade, never showing an empty box', async () => {
     const { img, box, handle } = await shown({}, { fadeDuration: 0 })
@@ -1983,7 +2219,7 @@ describe('a callback of a generation leaves its successor alone', () => {
           expect(img.style.objectPosition).toBe('')
           expect(box.getAttribute('data-state')).toBe('loading')
           expect(current.state).toBe('loading')
-          expect(() => le.attach(img, { url: '/x.webp' })).toThrow('already attached')
+          expect(() => le.attach(img, { url: '/x.webp' })).toThrow('[lazy-ease] attached')
           row.after?.(img, out)
         })
       }
@@ -2010,24 +2246,26 @@ describe('a callback of a generation leaves its successor alone', () => {
 })
 
 describe('validation', () => {
-  it.each<[string, AttachOptions]>([
-    ['measured and prepared', { src: '/a.jpg', srcset: '/a.webp 640w' }],
-    ['measured and url', { src: '/a.jpg', url: '/a.webp' }],
-    ['no source', {}],
-    ['sizes without srcset', { url: '/a.webp', sizes: '100vw' }],
-    ['native with sources', { priority: true, src: '/a.jpg' }],
-    ['height without width', { src: '/a.jpg', height: 10 }],
-    ['fill with width', { src: '/a.jpg', fill: true, width: 10 }],
-    ['width, height and ratio', { src: '/a.jpg', width: 10, height: 10, aspectRatio: 1 }],
-    ['browser crop without dimensions', { src: '/a.jpg', fill: true, crop: 'browser' }],
-    ['non-finite focus', { src: '/a.jpg', fill: true, focalPoint: { x: Number.NaN, y: 10 } }],
-    ['bad placeholder', { src: '/a.jpg', placeholder: 'red; color: blue' }],
-    ['thumbhash without a decoder', { src: '/a.jpg', placeholder: 'thumbhash:1QcSHQRnh493V4dIh4eXh1h4kJUI' }],
-    ['a measured source without a loader', { src: '/a.jpg', loader: undefined }],
-  ])('rejects %s before touching the element', (_, options) => {
+  it.each<[string, AttachOptions, string]>([
+    ['measured and prepared', { src: '/a.jpg', srcset: '/a.webp 640w' }, 'source'],
+    ['measured and url', { src: '/a.jpg', url: '/a.webp' }, 'source'],
+    ['no source', {}, 'source'],
+    ['sizes without srcset', { url: '/a.webp', sizes: '100vw' }, 'sizes'],
+    ['native with sources', { priority: true, src: '/a.jpg' }, 'source'],
+    ['height without width', { src: '/a.jpg', height: 10 }, 'height'],
+    ['fill with width', { src: '/a.jpg', fill: true, width: 10 }, 'fill'],
+    ['width, height and ratio', { src: '/a.jpg', width: 10, height: 10, aspectRatio: 1 }, 'height'],
+    ['browser crop without dimensions', { src: '/a.jpg', fill: true, crop: 'browser' }, 'crop'],
+    ['non-finite focus', { src: '/a.jpg', fill: true, focalPoint: { x: Number.NaN, y: 10 } }, 'focalPoint'],
+    ['bad placeholder', { src: '/a.jpg', placeholder: 'red; color: blue' }, 'placeholder'],
+    ['thumbhash without a decoder', { src: '/a.jpg', placeholder: 'thumbhash:1QcSHQRnh493V4dIh4eXh1h4kJUI' }, 'placeholder'],
+    ['a measured source without a loader', { src: '/a.jpg', loader: undefined }, 'loader'],
+  ])('rejects %s before touching the element', (_, options, option) => {
     const { img, box } = setup()
     const before = document.body.innerHTML
-    expect(() => createLazyEase(options.loader === undefined && 'loader' in options ? {} : { loader: webpLoader }).attach(img, options)).toThrow(TypeError)
+    const attach = () => createLazyEase(options.loader === undefined && 'loader' in options ? {} : { loader: webpLoader }).attach(img, options)
+    expect(attach).toThrow(TypeError)
+    expect(attach).toThrow(new TypeError(`[lazy-ease] ${option}`))
     expect(document.body.innerHTML).toBe(before)
     expect(box.hasAttribute('data-state')).toBe(false)
     // Not claimed either.
@@ -2039,13 +2277,13 @@ describe('ownership', () => {
   it('refuses a second attachment until the owner releases it', () => {
     const { img } = setup()
     const first = createLazyEase().attach(img, { url: '/a.webp' })
-    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
     first.destroy()
     first.destroy()
     createLazyEase().attach(img, { url: '/a.webp' })
     // A stale handle cannot release the new owner's claim.
     first.destroy()
-    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
   })
 
   it('is shared by separate copies of the package', async () => {
@@ -2055,7 +2293,7 @@ describe('ownership', () => {
     expect(copy.createLazyEase).not.toBe(createLazyEase)
     const { img, box } = setup()
     const handle = createLazyEase().attach(img, { url: '/a.webp' })
-    expect(() => copy.createLazyEase().attach(img, { url: '/a.webp' })).toThrow(/already attached/)
+    expect(() => copy.createLazyEase().attach(img, { url: '/a.webp' })).toThrow('[lazy-ease] attached')
     handle.destroy()
     const other = copy.createLazyEase().attach(img, { url: '/a.webp', loading: 'eager' })
     expect(box.getAttribute('data-state')).toBe('loading')
@@ -2591,13 +2829,13 @@ describe('without measured mode (@lazy-ease/core/prepared)', () => {
     for (const config of [{}, { loader: webpLoader }]) {
       const { img, box } = boxed()
       const before = document.body.innerHTML
-      expect(() => createPrepared(config).attach(img, { src: '/a.jpg', loading: 'eager' })).toThrow('[lazy-ease] src needs createLazyEase from @lazy-ease/core')
+      expect(() => createPrepared(config).attach(img, { src: '/a.jpg', loading: 'eager' })).toThrow(new TypeError('[lazy-ease] src'))
       expect(document.body.innerHTML).toBe(before)
       expect(box.hasAttribute('data-state')).toBe(false)
     }
     const { img } = boxed()
     const handle = createPrepared({ loader: webpLoader }).attach(img, { url: '/a.webp' })
-    expect(() => handle.update({ src: '/a.jpg' })).toThrow(/src needs createLazyEase/)
+    expect(() => handle.update({ src: '/a.jpg' })).toThrow(new TypeError('[lazy-ease] src'))
   })
 })
 
